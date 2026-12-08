@@ -1,5 +1,5 @@
 #include <gtest/gtest.h>
-#include "vsam_parser.hpp"
+#include "vsam/vsam_parser.hpp"
 #include <sstream>
 #include <fstream>
 

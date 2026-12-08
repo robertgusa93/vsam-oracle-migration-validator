@@ -49,4 +49,4 @@ namespace vsam
         uint32_t branchCode;
         bool operator==(const LedgerRecord&) const = default;
     };
-};
+}

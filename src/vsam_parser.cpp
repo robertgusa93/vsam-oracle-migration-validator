@@ -1,11 +1,12 @@
-#include "vsam_parser.hpp"
-#include "ledger_record.hpp"
+#include "vsam/vsam_parser.hpp"
 #include <algorithm>
 #include <charconv>
+#include <unordered_set>
 
 namespace vsam
 {
-
+namespace
+{
 template<typename T>
 using Expected = std::variant<T, ParseError>;
 
@@ -158,6 +159,7 @@ Expected<AccountStatus> parseAccountStatus(std::string_view field)
         return ParseError{ParseErrorCode::InvalidStatus, "Invalid account status."};
     }
 }
+} // namespace
 
 ParseResult parseRecord(std::string_view line)
 {
@@ -168,7 +170,8 @@ ParseResult parseRecord(std::string_view line)
         return ParseError{ParseErrorCode::InvalidRecordLength, "Record length is not 70 characters."};
     }
 
-    auto trimRight = [](std::string_view sv) -> std::string_view {
+    auto trimRight = [](std::string_view sv) -> std::string_view
+    {
         const auto pos = sv.find_last_not_of(' ');
         return pos == std::string_view::npos ? std::string_view{} : sv.substr(0, pos + 1);
     };

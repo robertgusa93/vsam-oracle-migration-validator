@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Run C++ (GTest/GMock) and MCP Protocol Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: CLI Smoke Check (Valid & Corrupted Snapshots)
+        run: |
+          ./build/vsam_validator \
+            --vsam data/customer_ledger_valid.dat \
+            --branches data/oracle_branches.csv \
+            --oracle data/oracle_ledger_valid.csv | python3 -m json.tool > /dev/null
+
+          set +e
+          output=$(./build/vsam_validator \
+            --vsam data/customer_ledger_valid.dat \
+            --branches data/oracle_branches.csv \
+            --oracle data/oracle_ledger_corrupted.csv)
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+          printf '%s\n' "$output" | python3 -m json.tool > /dev/null
