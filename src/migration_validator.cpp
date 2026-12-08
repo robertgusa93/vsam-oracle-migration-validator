@@ -112,7 +112,7 @@ bool MigrationReport::passed() const
         !extraInTarget.empty() ||
         !fieldMismatches.empty())
     {
-        return false;
+        return false; 
     }
 
     return std::all_of(

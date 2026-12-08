@@ -1,33 +1,53 @@
 #include "mock_ledger_repository.hpp"
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 using ::testing::Return;
 
-TEST(MigrationValidatorTest, PassesFullSampleDatasetEvenWhenOracleRowsAreUnordered)
+class MigrationValidatorTest : public ::testing::Test
+{
+protected:
+    validator::MigrationReport validateStream(
+        std::istream& vsamInput,
+        std::vector<oracle::OracleLedgerRow> oracleRows,
+        std::unordered_set<uint32_t> branches = {101, 102, 105})
+    {
+        EXPECT_CALL(mockRepo_, fetchValidBranchCodes()).WillOnce(Return(std::move(branches)));
+        EXPECT_CALL(mockRepo_, fetchExistingLedgerRows()).WillOnce(Return(std::move(oracleRows)));
+        return validator_.validate(vsamInput);
+    }
+
+    validator::MigrationReport validateAgainst(
+        std::string vsamData,
+        std::vector<oracle::OracleLedgerRow> oracleRows,
+        std::unordered_set<uint32_t> branches = {101, 102, 105})
+    {
+        std::istringstream vsamInput(std::move(vsamData));
+        return validateStream(vsamInput, std::move(oracleRows), std::move(branches));
+    }
+
+    MockLedgerRepository mockRepo_;
+    validator::MigrationValidator validator_{mockRepo_};
+};
+
+TEST_F(MigrationValidatorTest, PassesFullSampleDatasetEvenWhenOracleRowsAreUnordered)
 {
     std::ifstream sampleFile(std::string(TEST_DATA_DIR) + "/customer_ledger_valid.dat");
     ASSERT_TRUE(sampleFile.is_open());
 
     // Expected Oracle rows for all 6 records in data/customer_ledger_valid.dat
     // Deliberately returned out of ACCT_ID order to verify sort-merge handling
-    std::vector<oracle::OracleLedgerRow> oracleRows{
-        {"ACC0000006", "JOHN WICK", 9999999999LL, "USD", {1970, 4, 20}, std::nullopt, "S", 102},
-        {"ACC0000002", std::nullopt, -50000, "EUR", {1992, 12, 29}, std::nullopt, "A", 105},
-        {"ACC0000004", "ALBUS PERCIVAL WULFRIC BR", 77777773LL, "EUR", {1992, 12, 29}, std::nullopt, "A", 101},
-        {"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 101},
-        {"ACC0000005", "JOHN COBOL", 123000, "USD", {1972, 1, 3}, std::nullopt, "A", 102},
-        {"ACC0000003", "STUART LITTLE", 0, "USD", {1993, 5, 5}, vsam::Date{1994, 2, 23}, "C", 102},
-    };
-
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes())
-        .WillOnce(Return(std::unordered_set<uint32_t>{101, 102, 105}));
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(oracleRows));
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(sampleFile);
+    const auto report = validateStream(
+        sampleFile,
+        {
+            {"ACC0000006", "JOHN WICK", 9999999999LL, "USD", {1970, 4, 20}, std::nullopt, "S", 102},
+            {"ACC0000002", std::nullopt, -50000, "EUR", {1992, 12, 29}, std::nullopt, "A", 105},
+            {"ACC0000004", "ALBUS PERCIVAL WULFRIC BR", 77777773LL, "EUR", {1992, 12, 29}, std::nullopt, "A", 101},
+            {"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 101},
+            {"ACC0000005", "JOHN COBOL", 123000, "USD", {1972, 1, 3}, std::nullopt, "A", 102},
+            {"ACC0000003", "STUART LITTLE", 0, "USD", {1993, 5, 5}, vsam::Date{1994, 2, 23}, "C", 102},
+        });
 
     EXPECT_TRUE(report.passed());
     EXPECT_EQ(report.sourceRecordCount, 6u);
@@ -48,31 +68,23 @@ TEST(MigrationValidatorTest, PassesFullSampleDatasetEvenWhenOracleRowsAreUnorder
     EXPECT_TRUE(report.controlTotalsByCurrency.at("USD").matches());
 }
 
-TEST(MigrationValidatorTest, DetectsFlippedOverpunchSignInOracle)
+TEST_F(MigrationValidatorTest, DetectsFlippedOverpunchSignInOracle)
 {
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes()).WillOnce(Return(std::unordered_set<uint32_t>{105}));
-
     // Simulate an ETL bug: VSAM had 000005000} (-500.00), Oracle got +500.00!
-    oracle::OracleLedgerRow corruptedRow{
-        .acctId = "ACC0000002",
-        .custName = std::nullopt,   // Oracle NULL matches VSAM all-spaces
-        .balanceCents = 50000,      // BUG: flipped sign!
-        .currency = "EUR",
-        .openDate = {1992, 12, 29},
-        .closeDate = std::nullopt,
-        .status = "A",
-        .branchCode = 105,
-    };
-
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(std::vector<oracle::OracleLedgerRow>{corruptedRow}));
-
-    std::istringstream vsamInput(
-        "ACC0000002                         000005000}EUR1992122900000000A00105\n");
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(vsamInput);
+    const auto report = validateAgainst(
+        "ACC0000002                         000005000}EUR1992122900000000A00105\n",
+        {
+            oracle::OracleLedgerRow{
+                .acctId = "ACC0000002",
+                .custName = std::nullopt, // Oracle NULL matches VSAM all-spaces
+                .balanceCents = 50000,    // BUG: flipped sign!
+                .currency = "EUR",
+                .openDate = {1992, 12, 29},
+                .closeDate = std::nullopt,
+                .status = "A",
+                .branchCode = 105,
+            },
+        });
 
     EXPECT_FALSE(report.passed());
     ASSERT_EQ(report.fieldMismatches.size(), 1u);
@@ -84,30 +96,20 @@ TEST(MigrationValidatorTest, DetectsFlippedOverpunchSignInOracle)
     EXPECT_EQ(report.controlTotalsByCurrency.at("EUR").targetBalanceCents, 50000);
 }
 
-TEST(MigrationValidatorTest, DetectsMissingAndExtraTargetRows)
+TEST_F(MigrationValidatorTest, DetectsMissingAndExtraTargetRows)
 {
     // Source has ACC0000001, ACC0000002, ACC0000004
     // Target has ACC0000001, ACC0000003, ACC0000005
     // Expected: missing = [ACC0000002, ACC0000004], extra = [ACC0000003, ACC0000005]
-    std::istringstream vsamInput(
+    const auto report = validateAgainst(
         "ACC0000001JOHN COBOL               000012345AUSD1998020900000000A00101\n"
         "ACC0000002                         000005000}EUR1992122900000000A00105\n"
-        "ACC0000004ALBUS PERCIVAL WULFRIC BR007777777CEUR1992122900000000A00101\n");
-
-    std::vector<oracle::OracleLedgerRow> oracleRows{
-        {"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 101},
-        {"ACC0000003", "GHOST ONE", 1000, "USD", {2000, 1, 1}, std::nullopt, "A", 101},
-        {"ACC0000005", "GHOST TWO", 2000, "EUR", {2000, 1, 2}, std::nullopt, "A", 101},
-    };
-
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes())
-        .WillOnce(Return(std::unordered_set<uint32_t>{101, 105}));
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(oracleRows));
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(vsamInput);
+        "ACC0000004ALBUS PERCIVAL WULFRIC BR007777777CEUR1992122900000000A00101\n",
+        {
+            {"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 101},
+            {"ACC0000003", "GHOST ONE", 1000, "USD", {2000, 1, 1}, std::nullopt, "A", 101},
+            {"ACC0000005", "GHOST TWO", 2000, "EUR", {2000, 1, 2}, std::nullopt, "A", 101},
+        });
 
     EXPECT_FALSE(report.passed());
     EXPECT_EQ(report.missingInTarget, (std::vector<std::string>{"ACC0000002", "ACC0000004"}));
@@ -115,24 +117,12 @@ TEST(MigrationValidatorTest, DetectsMissingAndExtraTargetRows)
     EXPECT_TRUE(report.fieldMismatches.empty());
 }
 
-TEST(MigrationValidatorTest, DetectsUntrimmedBlankStringInsteadOfOracleNull)
+TEST_F(MigrationValidatorTest, DetectsUntrimmedBlankStringInsteadOfOracleNull)
 {
-    std::istringstream vsamInput(
-        "ACC0000002                         000005000}EUR1992122900000000A00105\n");
-
     // ETL loaded raw spaces instead of trimming -> Oracle stored spaces instead of NULL
-    std::vector<oracle::OracleLedgerRow> oracleRows{
-        {"ACC0000002", "   ", -50000, "EUR", {1992, 12, 29}, std::nullopt, "A", 105},
-    };
-
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes())
-        .WillOnce(Return(std::unordered_set<uint32_t>{105}));
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(oracleRows));
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(vsamInput);
+    const auto report = validateAgainst(
+        "ACC0000002                         000005000}EUR1992122900000000A00105\n",
+        {{"ACC0000002", "   ", -50000, "EUR", {1992, 12, 29}, std::nullopt, "A", 105}});
 
     EXPECT_FALSE(report.passed());
     ASSERT_EQ(report.fieldMismatches.size(), 1u);
@@ -141,23 +131,11 @@ TEST(MigrationValidatorTest, DetectsUntrimmedBlankStringInsteadOfOracleNull)
     EXPECT_EQ(report.fieldMismatches[0].actual, "   ");
 }
 
-TEST(MigrationValidatorTest, ReportsMultipleFieldMismatchesOnSameAccount)
+TEST_F(MigrationValidatorTest, ReportsMultipleFieldMismatchesOnSameAccount)
 {
-    std::istringstream vsamInput(
-        "ACC0000003STUART LITTLE            000000000{USD1993050519940223C00102\n");
-
-    std::vector<oracle::OracleLedgerRow> oracleRows{
-        {"ACC0000003", "STUART", 0, "EUR", {1993, 5, 6}, std::nullopt, "A", 101},
-    };
-
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes())
-        .WillOnce(Return(std::unordered_set<uint32_t>{101, 102}));
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(oracleRows));
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(vsamInput);
+    const auto report = validateAgainst(
+        "ACC0000003STUART LITTLE            000000000{USD1993050519940223C00102\n",
+        {{"ACC0000003", "STUART", 0, "EUR", {1993, 5, 6}, std::nullopt, "A", 101}});
 
     EXPECT_FALSE(report.passed());
     ASSERT_EQ(report.fieldMismatches.size(), 6u);
@@ -169,24 +147,13 @@ TEST(MigrationValidatorTest, ReportsMultipleFieldMismatchesOnSameAccount)
     EXPECT_EQ(report.fieldMismatches[5].fieldName, "BRANCH_CODE");
 }
 
-TEST(MigrationValidatorTest, ReportsParseErrorsAndConstraintViolationsTogether)
+TEST_F(MigrationValidatorTest, ReportsParseErrorsAndConstraintViolationsTogether)
 {
-    std::istringstream vsamInput(
+    const auto report = validateAgainst(
         "BAD_SHORT_LINE\n"
-        "ACC0000001JOHN COBOL               000012345AUSD1998020900000000A00999\n");
-
-    std::vector<oracle::OracleLedgerRow> oracleRows{
-        {"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 999},
-    };
-
-    MockLedgerRepository mockRepo;
-    EXPECT_CALL(mockRepo, fetchValidBranchCodes())
-        .WillOnce(Return(std::unordered_set<uint32_t>{101, 102}));
-    EXPECT_CALL(mockRepo, fetchExistingLedgerRows())
-        .WillOnce(Return(oracleRows));
-
-    validator::MigrationValidator validator(mockRepo);
-    const auto report = validator.validate(vsamInput);
+        "ACC0000001JOHN COBOL               000012345AUSD1998020900000000A00999\n",
+        {{"ACC0000001", "JOHN COBOL", 123451, "USD", {1998, 2, 9}, std::nullopt, "A", 999}},
+        {101, 102});
 
     EXPECT_FALSE(report.passed());
     ASSERT_EQ(report.parseErrors.size(), 1u);

@@ -67,8 +67,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-This runs **65 test targets**:
-* **64 C++ unit & integration tests** (`GoogleTest` + `GoogleMock`) across `vsam_parser_test.cpp`, `migration_transformer_test.cpp`, `migration_validator_test.cpp`, and `csv_ledger_repository_test.cpp`
+This runs **75 test targets**:
+* **74 C++ unit & integration tests** (`TEST`, `TEST_F` fixtures, `TEST_P` parameterized suites, and `GoogleMock`) across `vsam_parser_test.cpp`, `migration_transformer_test.cpp`, `migration_validator_test.cpp`, and `csv_ledger_repository_test.cpp`
 * **`McpServerProtocolTests`** (`unittest`) verifying real JSON-RPC 2.0 frames over stdio against `mcp/server.py` and the compiled `vsam_validator` binary
 
 ## CLI Usage
@@ -173,7 +173,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"
 ├── mcp/
 │   └── server.py                     # Zero-dependency stdio MCP server
 └── tests/
-    ├── vsam_parser_test.cpp          # Single-record + KSDS stream unit tests
+    ├── vsam_parser_test.cpp          # Single-record, TEST_P overpunch/malformed & KSDS stream tests
     ├── migration_transformer_test.cpp # Fixed-point formatting, Oracle NULL & constraint tests
     ├── mock_ledger_repository.hpp    # GoogleMock ILedgerRepository double
     ├── migration_validator_test.cpp  # GoogleMock reconciliation & control-total tests
