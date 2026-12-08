@@ -1,5 +1,7 @@
 # VSAM-to-Oracle Migration Validator
 
+[![CI](https://github.com/robertgusa93/vsam-oracle-migration-validator/actions/workflows/ci.yml/badge.svg)](https://github.com/robertgusa93/vsam-oracle-migration-validator/actions/workflows/ci.yml)
+
 A C++20 verification library, CLI tool, GoogleTest/GoogleMock test suite, and zero-dependency **Model Context Protocol (MCP)** server for validating legacy fixed-width **VSAM KSDS** text exports against a target **Oracle Database** schema.
 
 ## Architecture
@@ -123,6 +125,8 @@ Sample output on the corrupted snapshot:
 | `decode_vsam_record` | Invokes `vsam_validator --parse-line` to decode any raw 70-byte VSAM record using the verified C++ parser |
 | `validate_migration` | Invokes `vsam_validator` against a VSAM file and Oracle snapshots, returning the full structured `MigrationReport` |
 
+![MCP validate_migration demo](docs/mcp-demo.png)
+
 ### Example MCP Client Configuration
 ```json
 {
@@ -152,6 +156,8 @@ printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n{"jsonrpc":"
 │   ├── oracle_branches.csv           # Sample BRANCHES lookup snapshot
 │   ├── oracle_ledger_valid.csv       # Clean reconciled Oracle target snapshot
 │   └── oracle_ledger_corrupted.csv   # Snapshot with seeded ETL migration defects
+├── docs/
+│   └── mcp-demo.png                  # Live MCP agent tool-call demo screenshot
 ├── sql/
 │   └── schema.sql                    # Target Oracle DDL (PK, FK, CHECK, NOT NULL, seed data)
 ├── include/
